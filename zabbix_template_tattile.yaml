@@ -1,0 +1,2120 @@
+zabbix_export:
+  version: '7.4'
+  template_groups:
+    - uuid: 4d5c5d09a848429ea37301a20f7d98dc
+      name: Templates/ANPR
+  templates:
+    - uuid: 2604359a781044a8aa17f336c1d860e8
+      template: Tattile ANPR Camera
+      name: Tattile ANPR Camera
+      description: |
+        Tattile ANPR (LPR) kameralar üçün SNMP monitorinq şablonu.
+        Verified live against a Tattile ANPR camera (community 'tattile', v2c).
+
+        How to add a host:
+          1) Create a host with an SNMP interface on port 161, v2c.
+          2) Set {$SNMP_COMMUNITY} to the camera community (default "tattile").
+          3) Link this template.
+          4) Optionally tune thresholds via host-level macro overrides.
+
+        What is monitored
+        -----------------
+        * Identification: sysDescr / sysName / sysLocation / firmware version
+        * Uptime + reboot detection (uptime decrease)
+        * Environment (ENTITY-SENSOR-MIB):
+            - Board temperature (Celsius)
+            - Internal humidity (%)
+            - Input current (A, scaled from mA)
+            - Input voltage (V, scaled from mV; alarms on PoE/PSU brownout)
+        * CPU load per core (4 cores, hrProcessorLoad)
+        * Virtual memory usage % (calculated from hrStorage idx=3)
+        * Network interface: speed / MAC / operational status
+        * SNMP reachability watchdog (nodata 5m)
+
+        Triggers (English):
+          * Tattile: device has been restarted (uptime decreased)
+          * Tattile: firmware version changed
+          * Tattile: board temperature is too HIGH / LOW
+          * Tattile: internal humidity is too HIGH (condensation risk)
+          * Tattile: input voltage is too HIGH / LOW (PoE/PSU problem?)
+          * Tattile: CPU core N load is too HIGH (5m avg)
+          * Tattile: virtual memory usage is too HIGH
+          * Tattile: network interface is DOWN
+          * Tattile: SNMP unreachable for 5m
+
+        REST API extension (HTTP, port 80, basic auth + token)
+        ------------------------------------------------------
+        Master script item `tattile.api.raw` calls /api/v1/security/login
+        (HTTP Basic), then GETs:
+            /api/v1/system/status
+            /api/v1/system/device-description
+            /api/v1/system/digital-input/(0, 1)
+            /api/v1/system/relay-output/(0, 1)
+        and stores everything as one JSON. ~30 dependent items extract
+        individual metrics via JSONPath preprocessing.
+        Tracked from API:
+          * CPU/board temperature, internal humidity, current, voltage
+          * Application uptime + reboot detection (independent of OS uptime)
+          * Reboot counter, power supply type (PoE/DC)
+          * Environment light level, compass / tilt / roll angles
+          * 19 subsystem health states (states.* -> alerts when not 'ok')
+          * 4 storage partitions (applications/events/nvr/history):
+               capacity / used / used %
+          * Device description, family, part number, serial
+          * Digital inputs (id 0,1) and relay outputs (id 0,1)
+        Triggers (English):
+          * Tattile: <subsystem> state is not OK            (per subsystem)
+          * Tattile: storage [<part>] usage is too HIGH
+          * Tattile: ANPR application has been restarted
+          * Tattile: device reboot counter increased
+          * Tattile: power supply type changed (PoE<->DC)
+          * Tattile: digital input N is HIGH
+          * Tattile: REST API is unreachable for 10m
+
+        Notes:
+        * Tattile cameras do NOT implement IF-MIB octet/error counters,
+          so this template tracks only ifSpeed/ifPhysAddress/ifOperStatus.
+        * Vendor enterprise OID is 1.3.6.1.4.1.26394 (Tattile S.r.l.).
+          Only the firmware string is publicly exposed via SNMP - all
+          richer telemetry (subsystem health, storage, orientation,
+          PoE/DC, environment light) comes from the REST API extension.
+        * Detailed ANPR statistics (per-plate transit counters) require
+          POSTing to /api/v1/history/transits with criteria; that is
+          beyond the scope of this template.
+      groups:
+        - name: Templates/ANPR
+      macros:
+        - macro: '{$SNMP_COMMUNITY}'
+          value: tattile
+        - macro: '{$TATTILE.TEMP.HIGH}'
+          value: '70'
+        - macro: '{$TATTILE.TEMP.LOW}'
+          value: '-10'
+        - macro: '{$TATTILE.HUM.HIGH}'
+          value: '90'
+        - macro: '{$TATTILE.VOLT.HIGH}'
+          value: '26'
+        - macro: '{$TATTILE.VOLT.LOW}'
+          value: '11'
+        - macro: '{$TATTILE.CPU.HIGH}'
+          value: '90'
+        - macro: '{$TATTILE.MEM.HIGH}'
+          value: '90'
+        - macro: '{$TATTILE.STORAGE.HIGH}'
+          value: '90'
+        - macro: '{$TATTILE.WEB.SCHEME}'
+          value: 'http'
+        - macro: '{$TATTILE.WEB.USER}'
+          value: ''
+          description: 'Web UI username for the Tattile camera (override on the host).'
+        - macro: '{$TATTILE.WEB.PASS}'
+          value: ''
+          type: SECRET_TEXT
+          description: 'Web UI password for the Tattile camera (override on the host).'
+      items:
+        - uuid: 65491cf017f641b0a3cf8df95bb08bd8
+          name: 'Tattile: System description'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.2.1.1.1.0
+          key: tattile.sysdescr
+          delay: 10m
+          value_type: CHAR
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1d'
+        - uuid: e62fa7c578e94477aeb57a7ef40b49da
+          name: 'Tattile: System name'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.2.1.1.5.0
+          key: tattile.sysname
+          delay: 10m
+          value_type: CHAR
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1d'
+        - uuid: c6c6f76fb0c54e90af1209dacfb9fc7d
+          name: 'Tattile: System location'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.2.1.1.6.0
+          key: tattile.syslocation
+          delay: 10m
+          value_type: CHAR
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1d'
+        - uuid: e380201b626c46a6a5d9bcda1b13cae8
+          name: 'Tattile: SNMP agent uptime'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.2.1.1.3.0
+          key: tattile.uptime
+          delay: 1m
+          units: 'uptime'
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.01'
+          triggers:
+            - uuid: 84dcad68f7594ab4a5918c17ff37426c
+              expression: last(/Tattile ANPR Camera/tattile.uptime,#1)<last(/Tattile ANPR Camera/tattile.uptime,#2)
+              name: 'Tattile: device has been restarted (uptime decreased)'
+              priority: WARNING
+        - uuid: 1c839767914a4f4dac65c3152e7d136b
+          name: 'Tattile: Firmware version'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.4.1.26394.13.1.1.0
+          key: tattile.firmware
+          delay: 10m
+          value_type: CHAR
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1d'
+          triggers:
+            - uuid: 69c8712770d44f94a02e617aadce4147
+              expression: last(/Tattile ANPR Camera/tattile.firmware,#1)<>last(/Tattile ANPR Camera/tattile.firmware,#2)
+              name: 'Tattile: firmware version changed'
+              priority: INFO
+        - uuid: f31164018c2847aaa742e322d67873ca
+          name: 'Tattile: Board temperature'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.2.1.99.1.1.1.4.1
+          key: tattile.temp
+          delay: 1m
+          value_type: FLOAT
+          units: '°C'
+          preprocessing:
+            - type: IN_RANGE
+              parameters:
+                - '-40'
+                - '120'
+              error_handler: DISCARD_VALUE
+          triggers:
+            - uuid: bd26bbdcd4d24613adde35a6fcde6bc7
+              expression: last(/Tattile ANPR Camera/tattile.temp)>{$TATTILE.TEMP.HIGH}
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: last(/Tattile ANPR Camera/tattile.temp)<{$TATTILE.TEMP.HIGH}-2
+              name: 'Tattile: board temperature is too HIGH'
+              priority: HIGH
+            - uuid: 8558463c42e04a90a081ab7abda025f6
+              expression: last(/Tattile ANPR Camera/tattile.temp)<{$TATTILE.TEMP.LOW}
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: last(/Tattile ANPR Camera/tattile.temp)>{$TATTILE.TEMP.LOW}+2
+              name: 'Tattile: board temperature is too LOW'
+              priority: WARNING
+        - uuid: 5aaf2354f31445bfa732521f1ff504b3
+          name: 'Tattile: Internal humidity'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.2.1.99.1.1.1.4.2
+          key: tattile.hum
+          delay: 1m
+          value_type: FLOAT
+          units: '%'
+          preprocessing:
+            - type: IN_RANGE
+              parameters:
+                - '0'
+                - '100'
+              error_handler: DISCARD_VALUE
+          triggers:
+            - uuid: 94a9b7c0821f4248a73d7a9f93f773ff
+              expression: last(/Tattile ANPR Camera/tattile.hum)>{$TATTILE.HUM.HIGH}
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: last(/Tattile ANPR Camera/tattile.hum)<{$TATTILE.HUM.HIGH}-5
+              name: 'Tattile: internal humidity is too HIGH (condensation risk)'
+              priority: WARNING
+        - uuid: 48522a2c99654a79a90a83fc908c8c6c
+          name: 'Tattile: Input current'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.2.1.99.1.1.1.4.3
+          key: tattile.current
+          delay: 1m
+          value_type: FLOAT
+          units: 'A'
+          preprocessing:
+            - type: IN_RANGE
+              parameters:
+                - '0'
+                - '10000'
+              error_handler: DISCARD_VALUE
+            - type: MULTIPLIER
+              parameters:
+                - '0.001'
+        - uuid: 5d71ebb0021947eca8e1d02b60bc185d
+          name: 'Tattile: Input voltage'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.2.1.99.1.1.1.4.4
+          key: tattile.voltage
+          delay: 1m
+          value_type: FLOAT
+          units: 'V'
+          preprocessing:
+            - type: IN_RANGE
+              parameters:
+                - '0'
+                - '60000'
+              error_handler: DISCARD_VALUE
+            - type: MULTIPLIER
+              parameters:
+                - '0.001'
+          triggers:
+            - uuid: c34259b705f441daa57caf71db45f619
+              expression: last(/Tattile ANPR Camera/tattile.voltage)>{$TATTILE.VOLT.HIGH}
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: last(/Tattile ANPR Camera/tattile.voltage)<{$TATTILE.VOLT.HIGH}-0.5
+              name: 'Tattile: input voltage is too HIGH'
+              priority: HIGH
+            - uuid: d9ea563f0190493aab43c3e9ce096bab
+              expression: last(/Tattile ANPR Camera/tattile.voltage)<{$TATTILE.VOLT.LOW}
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: last(/Tattile ANPR Camera/tattile.voltage)>{$TATTILE.VOLT.LOW}+0.5
+              name: 'Tattile: input voltage is too LOW (PoE/PSU problem?)'
+              priority: HIGH
+        - uuid: 3b33c5878ea14351a51eb29c0a98bc6f
+          name: 'Tattile: CPU core 1 load'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.2.1.25.3.3.1.2.196608
+          key: tattile.cpu[1]
+          delay: 1m
+          value_type: FLOAT
+          units: '%'
+          preprocessing:
+            - type: IN_RANGE
+              parameters:
+                - '0'
+                - '100'
+              error_handler: DISCARD_VALUE
+          triggers:
+            - uuid: 37ebf9428f214ac2ab05a4f19b6e87f2
+              expression: min(/Tattile ANPR Camera/tattile.cpu[1],5m)>{$TATTILE.CPU.HIGH}
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: max(/Tattile ANPR Camera/tattile.cpu[1],5m)<{$TATTILE.CPU.HIGH}-10
+              name: 'Tattile: CPU core 1 load is too HIGH (5m avg)'
+              priority: WARNING
+        - uuid: 70919e934ff5478ba19e45bc140c89c0
+          name: 'Tattile: CPU core 2 load'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.2.1.25.3.3.1.2.196609
+          key: tattile.cpu[2]
+          delay: 1m
+          value_type: FLOAT
+          units: '%'
+          preprocessing:
+            - type: IN_RANGE
+              parameters:
+                - '0'
+                - '100'
+              error_handler: DISCARD_VALUE
+          triggers:
+            - uuid: f6c7ca627faf438da3e18f6fae04b2f3
+              expression: min(/Tattile ANPR Camera/tattile.cpu[2],5m)>{$TATTILE.CPU.HIGH}
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: max(/Tattile ANPR Camera/tattile.cpu[2],5m)<{$TATTILE.CPU.HIGH}-10
+              name: 'Tattile: CPU core 2 load is too HIGH (5m avg)'
+              priority: WARNING
+        - uuid: ef1811867cce445ba23be81dc3087b36
+          name: 'Tattile: CPU core 3 load'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.2.1.25.3.3.1.2.196610
+          key: tattile.cpu[3]
+          delay: 1m
+          value_type: FLOAT
+          units: '%'
+          preprocessing:
+            - type: IN_RANGE
+              parameters:
+                - '0'
+                - '100'
+              error_handler: DISCARD_VALUE
+          triggers:
+            - uuid: 17053a8286494452afc18a5f786a2a6c
+              expression: min(/Tattile ANPR Camera/tattile.cpu[3],5m)>{$TATTILE.CPU.HIGH}
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: max(/Tattile ANPR Camera/tattile.cpu[3],5m)<{$TATTILE.CPU.HIGH}-10
+              name: 'Tattile: CPU core 3 load is too HIGH (5m avg)'
+              priority: WARNING
+        - uuid: 832ed014481241ecacae9ff929ef992f
+          name: 'Tattile: CPU core 4 load'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.2.1.25.3.3.1.2.196611
+          key: tattile.cpu[4]
+          delay: 1m
+          value_type: FLOAT
+          units: '%'
+          preprocessing:
+            - type: IN_RANGE
+              parameters:
+                - '0'
+                - '100'
+              error_handler: DISCARD_VALUE
+          triggers:
+            - uuid: 8d930c7d8c4b48d9ad84fab9a8fc6285
+              expression: min(/Tattile ANPR Camera/tattile.cpu[4],5m)>{$TATTILE.CPU.HIGH}
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: max(/Tattile ANPR Camera/tattile.cpu[4],5m)<{$TATTILE.CPU.HIGH}-10
+              name: 'Tattile: CPU core 4 load is too HIGH (5m avg)'
+              priority: WARNING
+        - uuid: 37576f91ab624c4bac8c6a213002a82b
+          name: 'Tattile: Virtual memory size'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.2.1.25.2.3.1.5.3
+          key: tattile.mem.size
+          delay: 1m
+          units: 'B'
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '1024'
+        - uuid: ecddc80308374335a15ec8fd1f1fdf2a
+          name: 'Tattile: Virtual memory used'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.2.1.25.2.3.1.6.3
+          key: tattile.mem.used
+          delay: 1m
+          units: 'B'
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '1024'
+        - uuid: 16565f8e898a47afa9013388eb281020
+          name: 'Tattile: Virtual memory used %'
+          type: CALCULATED
+          params: 'last(//tattile.mem.used)/last(//tattile.mem.size)*100'
+          key: tattile.mem.pused
+          delay: 1m
+          value_type: FLOAT
+          units: '%'
+          triggers:
+            - uuid: 9ec98799862a482ead3a9cb5ed804a4c
+              expression: min(/Tattile ANPR Camera/tattile.mem.pused,5m)>{$TATTILE.MEM.HIGH}
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: max(/Tattile ANPR Camera/tattile.mem.pused,5m)<{$TATTILE.MEM.HIGH}-5
+              name: 'Tattile: virtual memory usage is too HIGH'
+              priority: WARNING
+        - uuid: 4c1d5f346a354059ad0db1f62eaab5e5
+          name: 'Tattile: Interface speed'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.2.1.2.2.1.5.2
+          key: tattile.if.speed
+          delay: 10m
+          units: 'bps'
+        - uuid: 7ee20461702945fcab2077fc75fa1413
+          name: 'Tattile: Interface MAC address'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.2.1.2.2.1.6.2
+          key: tattile.if.mac
+          delay: 10m
+          value_type: CHAR
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1d'
+        - uuid: 90af41cd790a4294afb0102da9d5af04
+          name: 'Tattile: Interface operational status'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.2.1.2.2.1.8.2
+          key: tattile.if.operstatus
+          delay: 30s
+          triggers:
+            - uuid: 29756a7219aa4a68a23a810c7d50fedf
+              expression: last(/Tattile ANPR Camera/tattile.if.operstatus)<>1
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: last(/Tattile ANPR Camera/tattile.if.operstatus)=1
+              name: 'Tattile: network interface is DOWN'
+              priority: HIGH
+        - uuid: 91f0d6850fe8472cada450ceb99e2a2d
+          name: 'Tattile: SNMP probe (sysName)'
+          type: SNMP_AGENT
+          snmp_oid: .1.3.6.1.2.1.1.5.0
+          key: tattile.snmp.alive
+          delay: 30s
+          value_type: CHAR
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '10m'
+          triggers:
+            - uuid: b830f48ce114482ca6317c351f680c8b
+              expression: nodata(/Tattile ANPR Camera/tattile.snmp.alive,5m)=1
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: nodata(/Tattile ANPR Camera/tattile.snmp.alive,5m)=0
+              name: 'Tattile: SNMP unreachable for 5m'
+              priority: HIGH
+        - uuid: eb96838c73864980a0e5ca7056a2cfc3
+          name: 'Tattile API: collector (raw JSON)'
+          type: SCRIPT
+          params: |
+            try {
+                var p = JSON.parse(value);
+                var base = (p.scheme || "http") + "://" + p.host;
+                var req = new HttpRequest();
+                req.setHttpAuth(HTTPAUTH_BASIC, p.user, p.pass);
+                var token = req.get(base + "/api/v1/security/login");
+                if (req.getStatus() !== 200) {
+                    throw "login failed: HTTP " + req.getStatus();
+                }
+                token = String(token).replace(/[\r\n\s]+$/g, "");
+                req.setHttpAuth(HTTPAUTH_NONE);
+                req.clearHeader();
+                req.addHeader("x-user-token: " + token);
+                var out = {};
+                var s = req.get(base + "/api/v1/system/status");
+                if (req.getStatus() !== 200) throw "status failed: HTTP " + req.getStatus();
+                out.status = JSON.parse(s);
+                var d = req.get(base + "/api/v1/system/device-description");
+                if (req.getStatus() === 200) out.device = JSON.parse(d);
+                out.di = [];
+                for (var i = 0; i < 2; i++) {
+                    var v = req.get(base + "/api/v1/system/digital-input/" + i);
+                    if (req.getStatus() === 200) out.di.push(String(v).replace(/[\r\n\s]+$/g, ""));
+                    else out.di.push("unknown");
+                }
+                out.relay = [];
+                for (var i = 0; i < 2; i++) {
+                    var v = req.get(base + "/api/v1/system/relay-output/" + i);
+                    if (req.getStatus() === 200) out.relay.push(String(v).replace(/[\r\n\s]+$/g, ""));
+                    else out.relay.push("unknown");
+                }
+                return JSON.stringify(out);
+            } catch (e) {
+                throw "tattile api collector error: " + e;
+            }
+          timeout: '30s'
+          key: tattile.api.raw
+          delay: 1m
+          value_type: TEXT
+          parameters:
+            - name: host
+              value: '{HOST.CONN}'
+            - name: scheme
+              value: '{$TATTILE.WEB.SCHEME}'
+            - name: user
+              value: '{$TATTILE.WEB.USER}'
+            - name: pass
+              value: '{$TATTILE.WEB.PASS}'
+          triggers:
+            - uuid: 1be03fced0dd4ff6a8f24c70cc153a4c
+              expression: nodata(/Tattile ANPR Camera/tattile.api.raw,10m)=1
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: nodata(/Tattile ANPR Camera/tattile.api.raw,10m)=0
+              name: 'Tattile: REST API is unreachable for 10m'
+              priority: HIGH
+        - uuid: 0720578eb20f4c73a532342735c61d5a
+          name: 'Tattile API: CPU temperature'
+          type: DEPENDENT
+          key: tattile.api.cpu.temp
+          delay: 0
+          value_type: FLOAT
+          units: '°C'
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status[''cpu-temperature-celsius'']'
+              error_handler: DISCARD_VALUE
+        - uuid: af01a00d5c034939a0fd676a82a57c79
+          name: 'Tattile API: Board temperature'
+          type: DEPENDENT
+          key: tattile.api.board.temp
+          delay: 0
+          value_type: FLOAT
+          units: '°C'
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status[''temperature-celsius'']'
+              error_handler: DISCARD_VALUE
+        - uuid: dffe4050d48647eaa9c2310376da8b30
+          name: 'Tattile API: Internal humidity'
+          type: DEPENDENT
+          key: tattile.api.hum
+          delay: 0
+          value_type: FLOAT
+          units: '%'
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status[''humidity-perc'']'
+              error_handler: DISCARD_VALUE
+        - uuid: b66cee9844bf4deca2ef542d3db47272
+          name: 'Tattile API: Input current'
+          type: DEPENDENT
+          key: tattile.api.current
+          delay: 0
+          value_type: FLOAT
+          units: 'A'
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status[''current-ampere'']'
+              error_handler: DISCARD_VALUE
+        - uuid: 80d64972fe314741a0d7822dad86d40a
+          name: 'Tattile API: Input voltage'
+          type: DEPENDENT
+          key: tattile.api.voltage
+          delay: 0
+          value_type: FLOAT
+          units: 'V'
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status[''voltage-volt'']'
+              error_handler: DISCARD_VALUE
+        - uuid: c1a64ccd5fb745fca6fa1bca74f3150c
+          name: 'Tattile API: Application uptime'
+          type: DEPENDENT
+          key: tattile.api.uptime
+          delay: 0
+          units: 'uptime'
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status.uptime'
+              error_handler: DISCARD_VALUE
+          triggers:
+            - uuid: bd98ee3ce94349c2ab10b3301d99c225
+              expression: last(/Tattile ANPR Camera/tattile.api.uptime,#1)<last(/Tattile ANPR Camera/tattile.api.uptime,#2)
+              name: 'Tattile: ANPR application has been restarted'
+              priority: WARNING
+        - uuid: 9f9c0a0ea6954d8aaa79ef370d84ff1e
+          name: 'Tattile API: Reboot counter'
+          type: DEPENDENT
+          key: tattile.api.reboot.counter
+          delay: 0
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status[''reboot-counter'']'
+              error_handler: DISCARD_VALUE
+          triggers:
+            - uuid: 4c852a0b050b41f4ae2864609e5d7629
+              expression: last(/Tattile ANPR Camera/tattile.api.reboot.counter,#1)>last(/Tattile ANPR Camera/tattile.api.reboot.counter,#2)
+              name: 'Tattile: device reboot counter increased'
+              priority: INFO
+        - uuid: 5720f4e932d44d4aa2e3d7bf90132108
+          name: 'Tattile API: Power supply type'
+          type: DEPENDENT
+          key: tattile.api.power.supply
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status[''power-supply'']'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1d'
+          triggers:
+            - uuid: 66235816cae8424ba045d951bfa592b4
+              expression: last(/Tattile ANPR Camera/tattile.api.power.supply,#1)<>last(/Tattile ANPR Camera/tattile.api.power.supply,#2)
+              name: 'Tattile: power supply type changed (PoE<->DC)'
+              priority: INFO
+        - uuid: 277291bf612d4222a9304adab5e669f3
+          name: 'Tattile API: Environment light level'
+          type: DEPENDENT
+          key: tattile.api.env.light
+          delay: 0
+          value_type: FLOAT
+          units: '%'
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status[''environment-light-level'']'
+              error_handler: DISCARD_VALUE
+        - uuid: 0a47b90dd6c14d0da595e4d438ecaf9e
+          name: 'Tattile API: Compass heading'
+          type: DEPENDENT
+          key: tattile.api.compass
+          delay: 0
+          value_type: FLOAT
+          units: '°'
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status[''compass-degrees'']'
+              error_handler: DISCARD_VALUE
+        - uuid: ac3ab7c11ca247a8a1101574a4d40d46
+          name: 'Tattile API: Tilt angle'
+          type: DEPENDENT
+          key: tattile.api.tilt
+          delay: 0
+          value_type: FLOAT
+          units: '°'
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status[''tilt-degrees'']'
+              error_handler: DISCARD_VALUE
+        - uuid: d8b824cd080646eaa3615b8ce98a5d32
+          name: 'Tattile API: Roll angle'
+          type: DEPENDENT
+          key: tattile.api.roll
+          delay: 0
+          value_type: FLOAT
+          units: '°'
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status[''roll-degrees'']'
+              error_handler: DISCARD_VALUE
+        - uuid: f7be18221aad42c9a189ee291dbd565d
+          name: 'Tattile API: state ''global'''
+          type: DEPENDENT
+          key: tattile.api.state.global
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status.states[''global'']'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1h'
+          triggers:
+            - uuid: 81853db43df440cba6b1e54ee45870e1
+              expression: last(/Tattile ANPR Camera/tattile.api.state.global)<>"ok" and last(/Tattile ANPR Camera/tattile.api.state.global)<>"not_available" and last(/Tattile ANPR Camera/tattile.api.state.global)<>"not_configured"
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: last(/Tattile ANPR Camera/tattile.api.state.global)="ok"
+              name: 'Tattile: global health state is not OK'
+              priority: HIGH
+        - uuid: 02329397b1ae4173a71a3e1e4385c20f
+          name: 'Tattile API: state ''system-running'''
+          type: DEPENDENT
+          key: tattile.api.state.system.running
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status.states[''system-running'']'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1h'
+          triggers:
+            - uuid: ce79022ce4944150af00238e9faf4669
+              expression: last(/Tattile ANPR Camera/tattile.api.state.system.running)<>"ok" and last(/Tattile ANPR Camera/tattile.api.state.system.running)<>"not_available" and last(/Tattile ANPR Camera/tattile.api.state.system.running)<>"not_configured"
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: last(/Tattile ANPR Camera/tattile.api.state.system.running)="ok"
+              name: 'Tattile: system-running state is not OK'
+              priority: HIGH
+        - uuid: 8a0977c8208a4660a1536448c393367c
+          name: 'Tattile API: state ''image-capture'''
+          type: DEPENDENT
+          key: tattile.api.state.image.capture
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status.states[''image-capture'']'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1h'
+          triggers:
+            - uuid: e6a81520f79f4d34a5a9dbd92628c9f3
+              expression: last(/Tattile ANPR Camera/tattile.api.state.image.capture)<>"ok" and last(/Tattile ANPR Camera/tattile.api.state.image.capture)<>"not_available" and last(/Tattile ANPR Camera/tattile.api.state.image.capture)<>"not_configured"
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: last(/Tattile ANPR Camera/tattile.api.state.image.capture)="ok"
+              name: 'Tattile: image capture state is not OK'
+              priority: HIGH
+        - uuid: 3ccbee7900334553adaa8b9b15cc19f0
+          name: 'Tattile API: state ''licenses'''
+          type: DEPENDENT
+          key: tattile.api.state.licenses
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status.states[''licenses'']'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1h'
+          triggers:
+            - uuid: 8d96d8504f414fd0a45aca7fdab96c0e
+              expression: last(/Tattile ANPR Camera/tattile.api.state.licenses)<>"ok" and last(/Tattile ANPR Camera/tattile.api.state.licenses)<>"not_available" and last(/Tattile ANPR Camera/tattile.api.state.licenses)<>"not_configured"
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: last(/Tattile ANPR Camera/tattile.api.state.licenses)="ok"
+              name: 'Tattile: licenses state is not OK'
+              priority: HIGH
+        - uuid: 1a5c01584874421ea126ca9a2959f41e
+          name: 'Tattile API: state ''time-sync'''
+          type: DEPENDENT
+          key: tattile.api.state.time.sync
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status.states[''time-sync'']'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1h'
+          triggers:
+            - uuid: 60538d6db4b148aba489d8363cb996b6
+              expression: last(/Tattile ANPR Camera/tattile.api.state.time.sync)<>"ok" and last(/Tattile ANPR Camera/tattile.api.state.time.sync)<>"not_available" and last(/Tattile ANPR Camera/tattile.api.state.time.sync)<>"not_configured"
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: last(/Tattile ANPR Camera/tattile.api.state.time.sync)="ok"
+              name: 'Tattile: time synchronisation state is not OK'
+              priority: WARNING
+        - uuid: 6ff04487eb7d4793a5c373435dbd0ab3
+          name: 'Tattile API: state ''temperature'''
+          type: DEPENDENT
+          key: tattile.api.state.temperature
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status.states[''temperature'']'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1h'
+          triggers:
+            - uuid: 8dfe34f099bd4f4faba7607efe428311
+              expression: last(/Tattile ANPR Camera/tattile.api.state.temperature)<>"ok" and last(/Tattile ANPR Camera/tattile.api.state.temperature)<>"not_available" and last(/Tattile ANPR Camera/tattile.api.state.temperature)<>"not_configured"
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: last(/Tattile ANPR Camera/tattile.api.state.temperature)="ok"
+              name: 'Tattile: temperature subsystem state is not OK'
+              priority: WARNING
+        - uuid: 83d6d5da5c7b4ef1a306711abe7cc0f8
+          name: 'Tattile API: state ''cpu-temperature'''
+          type: DEPENDENT
+          key: tattile.api.state.cpu.temperature
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status.states[''cpu-temperature'']'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1h'
+          triggers:
+            - uuid: ff74d2b5bde948fca5a18d0b983f8e6b
+              expression: last(/Tattile ANPR Camera/tattile.api.state.cpu.temperature)<>"ok" and last(/Tattile ANPR Camera/tattile.api.state.cpu.temperature)<>"not_available" and last(/Tattile ANPR Camera/tattile.api.state.cpu.temperature)<>"not_configured"
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: last(/Tattile ANPR Camera/tattile.api.state.cpu.temperature)="ok"
+              name: 'Tattile: CPU temperature state is not OK'
+              priority: WARNING
+        - uuid: c31040fe721f4b82a61251327bf69280
+          name: 'Tattile API: state ''voltage'''
+          type: DEPENDENT
+          key: tattile.api.state.voltage
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status.states[''voltage'']'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1h'
+          triggers:
+            - uuid: 9a3197919aee4ccca0b37062fbce7d79
+              expression: last(/Tattile ANPR Camera/tattile.api.state.voltage)<>"ok" and last(/Tattile ANPR Camera/tattile.api.state.voltage)<>"not_available" and last(/Tattile ANPR Camera/tattile.api.state.voltage)<>"not_configured"
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: last(/Tattile ANPR Camera/tattile.api.state.voltage)="ok"
+              name: 'Tattile: voltage subsystem state is not OK'
+              priority: WARNING
+        - uuid: 025b662413e24061acdfd7e29cafa329
+          name: 'Tattile API: state ''current'''
+          type: DEPENDENT
+          key: tattile.api.state.current
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status.states[''current'']'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1h'
+          triggers:
+            - uuid: 3af9ae789e9a4b48aea6e7dfd9cc8e0e
+              expression: last(/Tattile ANPR Camera/tattile.api.state.current)<>"ok" and last(/Tattile ANPR Camera/tattile.api.state.current)<>"not_available" and last(/Tattile ANPR Camera/tattile.api.state.current)<>"not_configured"
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: last(/Tattile ANPR Camera/tattile.api.state.current)="ok"
+              name: 'Tattile: current subsystem state is not OK'
+              priority: WARNING
+        - uuid: 898e08376bbd42caae928a63d91d894d
+          name: 'Tattile API: state ''humidity'''
+          type: DEPENDENT
+          key: tattile.api.state.humidity
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status.states[''humidity'']'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1h'
+          triggers:
+            - uuid: 2afc7d8858bb4c02a9c979ee69b8098d
+              expression: last(/Tattile ANPR Camera/tattile.api.state.humidity)<>"ok" and last(/Tattile ANPR Camera/tattile.api.state.humidity)<>"not_available" and last(/Tattile ANPR Camera/tattile.api.state.humidity)<>"not_configured"
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: last(/Tattile ANPR Camera/tattile.api.state.humidity)="ok"
+              name: 'Tattile: humidity subsystem state is not OK'
+              priority: INFO
+        - uuid: cd896728cd3c48cba0b66eac9480c9b2
+          name: 'Tattile API: state ''compass'''
+          type: DEPENDENT
+          key: tattile.api.state.compass
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status.states[''compass'']'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1h'
+          triggers:
+            - uuid: 0b024e422fc64d67aebfbc75c38285b2
+              expression: last(/Tattile ANPR Camera/tattile.api.state.compass)<>"ok" and last(/Tattile ANPR Camera/tattile.api.state.compass)<>"not_available" and last(/Tattile ANPR Camera/tattile.api.state.compass)<>"not_configured"
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: last(/Tattile ANPR Camera/tattile.api.state.compass)="ok"
+              name: 'Tattile: compass state is not OK'
+              priority: INFO
+        - uuid: 299e84c6d00843d7a0e2bbeaeab341e7
+          name: 'Tattile API: state ''tilt'''
+          type: DEPENDENT
+          key: tattile.api.state.tilt
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status.states[''tilt'']'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1h'
+          triggers:
+            - uuid: 2e2aa6c661c54331a9d1e5e5d298308a
+              expression: last(/Tattile ANPR Camera/tattile.api.state.tilt)<>"ok" and last(/Tattile ANPR Camera/tattile.api.state.tilt)<>"not_available" and last(/Tattile ANPR Camera/tattile.api.state.tilt)<>"not_configured"
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: last(/Tattile ANPR Camera/tattile.api.state.tilt)="ok"
+              name: 'Tattile: tilt state is not OK'
+              priority: INFO
+        - uuid: 35c68d3abf5e43afa8fdf6f111aed6c9
+          name: 'Tattile API: state ''roll'''
+          type: DEPENDENT
+          key: tattile.api.state.roll
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status.states[''roll'']'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1h'
+          triggers:
+            - uuid: 078ec6591d584ddea114503b89c04132
+              expression: last(/Tattile ANPR Camera/tattile.api.state.roll)<>"ok" and last(/Tattile ANPR Camera/tattile.api.state.roll)<>"not_available" and last(/Tattile ANPR Camera/tattile.api.state.roll)<>"not_configured"
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: last(/Tattile ANPR Camera/tattile.api.state.roll)="ok"
+              name: 'Tattile: roll state is not OK'
+              priority: INFO
+        - uuid: 5c3ab4c8504c48b0ae5783997e3a9e73
+          name: 'Tattile API: state ''environment-light-level'''
+          type: DEPENDENT
+          key: tattile.api.state.environment.light.level
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status.states[''environment-light-level'']'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1h'
+          triggers:
+            - uuid: 772413e5699c484bafc50ccf86e2b7e5
+              expression: last(/Tattile ANPR Camera/tattile.api.state.environment.light.level)<>"ok" and last(/Tattile ANPR Camera/tattile.api.state.environment.light.level)<>"not_available" and last(/Tattile ANPR Camera/tattile.api.state.environment.light.level)<>"not_configured"
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: last(/Tattile ANPR Camera/tattile.api.state.environment.light.level)="ok"
+              name: 'Tattile: environment light state is not OK'
+              priority: INFO
+        - uuid: cf54e973e3a34e7da0cbbabf55c52947
+          name: 'Tattile API: state ''external-illuminator'''
+          type: DEPENDENT
+          key: tattile.api.state.external.illuminator
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status.states[''external-illuminator'']'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1h'
+          triggers:
+            - uuid: ef395ebed2524520a40a6a959442cf73
+              expression: last(/Tattile ANPR Camera/tattile.api.state.external.illuminator)<>"ok" and last(/Tattile ANPR Camera/tattile.api.state.external.illuminator)<>"not_available" and last(/Tattile ANPR Camera/tattile.api.state.external.illuminator)<>"not_configured"
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: last(/Tattile ANPR Camera/tattile.api.state.external.illuminator)="ok"
+              name: 'Tattile: external illuminator state is not OK'
+              priority: WARNING
+        - uuid: 67f20fd920474f7ba1af0c10c6b747a0
+          name: 'Tattile API: state ''internal-illuminator'''
+          type: DEPENDENT
+          key: tattile.api.state.internal.illuminator
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status.states[''internal-illuminator'']'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1h'
+          triggers:
+            - uuid: f31861946eed4ed9a13cb56c50e287df
+              expression: last(/Tattile ANPR Camera/tattile.api.state.internal.illuminator)<>"ok" and last(/Tattile ANPR Camera/tattile.api.state.internal.illuminator)<>"not_available" and last(/Tattile ANPR Camera/tattile.api.state.internal.illuminator)<>"not_configured"
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: last(/Tattile ANPR Camera/tattile.api.state.internal.illuminator)="ok"
+              name: 'Tattile: internal illuminator state is not OK'
+              priority: WARNING
+        - uuid: 757197b3eeef4cc0a0a82a522a995271
+          name: 'Tattile API: state ''storage-applications'''
+          type: DEPENDENT
+          key: tattile.api.state.storage.applications
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status.states[''storage-applications'']'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1h'
+          triggers:
+            - uuid: 6a457597ceb7425faa51ec0cadd3fadf
+              expression: last(/Tattile ANPR Camera/tattile.api.state.storage.applications)<>"ok" and last(/Tattile ANPR Camera/tattile.api.state.storage.applications)<>"not_available" and last(/Tattile ANPR Camera/tattile.api.state.storage.applications)<>"not_configured"
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: last(/Tattile ANPR Camera/tattile.api.state.storage.applications)="ok"
+              name: 'Tattile: storage (applications) state is not OK'
+              priority: WARNING
+        - uuid: 11ef5eb2cc484624aaa7e18405298d9f
+          name: 'Tattile API: state ''storage-events'''
+          type: DEPENDENT
+          key: tattile.api.state.storage.events
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status.states[''storage-events'']'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1h'
+          triggers:
+            - uuid: bd0493b82e1f4fe6a1561efed736251f
+              expression: last(/Tattile ANPR Camera/tattile.api.state.storage.events)<>"ok" and last(/Tattile ANPR Camera/tattile.api.state.storage.events)<>"not_available" and last(/Tattile ANPR Camera/tattile.api.state.storage.events)<>"not_configured"
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: last(/Tattile ANPR Camera/tattile.api.state.storage.events)="ok"
+              name: 'Tattile: storage (events) state is not OK'
+              priority: WARNING
+        - uuid: 6d3bf6a7ef0e4491a882fbe0e455f27b
+          name: 'Tattile API: state ''storage-history'''
+          type: DEPENDENT
+          key: tattile.api.state.storage.history
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status.states[''storage-history'']'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1h'
+          triggers:
+            - uuid: 4d81f85220074874a6a0a3ad4d0ccfe7
+              expression: last(/Tattile ANPR Camera/tattile.api.state.storage.history)<>"ok" and last(/Tattile ANPR Camera/tattile.api.state.storage.history)<>"not_available" and last(/Tattile ANPR Camera/tattile.api.state.storage.history)<>"not_configured"
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: last(/Tattile ANPR Camera/tattile.api.state.storage.history)="ok"
+              name: 'Tattile: storage (history) state is not OK'
+              priority: WARNING
+        - uuid: a8d72246609e4f02ab41e80486eaf52d
+          name: 'Tattile API: state ''storage-nvr'''
+          type: DEPENDENT
+          key: tattile.api.state.storage.nvr
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status.states[''storage-nvr'']'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1h'
+          triggers:
+            - uuid: 1f1f9af067ed4190a4d1739685a4da1e
+              expression: last(/Tattile ANPR Camera/tattile.api.state.storage.nvr)<>"ok" and last(/Tattile ANPR Camera/tattile.api.state.storage.nvr)<>"not_available" and last(/Tattile ANPR Camera/tattile.api.state.storage.nvr)<>"not_configured"
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: last(/Tattile ANPR Camera/tattile.api.state.storage.nvr)="ok"
+              name: 'Tattile: storage (NVR) state is not OK'
+              priority: WARNING
+        - uuid: 20543365201446dda6f7650875dba59c
+          name: 'Tattile API: state ''gps'''
+          type: DEPENDENT
+          key: tattile.api.state.gps
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status.states[''gps'']'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1h'
+          triggers:
+            - uuid: be650b14ff494106ade357618fe61444
+              expression: last(/Tattile ANPR Camera/tattile.api.state.gps)<>"ok" and last(/Tattile ANPR Camera/tattile.api.state.gps)<>"not_available" and last(/Tattile ANPR Camera/tattile.api.state.gps)<>"not_configured"
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: last(/Tattile ANPR Camera/tattile.api.state.gps)="ok"
+              name: 'Tattile: GPS state is not OK'
+              priority: INFO
+        - uuid: a53df7c91f884d89affae6af2b6c3e8d
+          name: 'Tattile API: Storage [applications] capacity'
+          type: DEPENDENT
+          key: tattile.api.storage.applications.capacity
+          delay: 0
+          units: 'B'
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status[''applications-partition-details''][''capacity-bytes'']'
+              error_handler: DISCARD_VALUE
+        - uuid: d3a055e3e71b460ba6a9599536dcd4f7
+          name: 'Tattile API: Storage [applications] used'
+          type: DEPENDENT
+          key: tattile.api.storage.applications.used
+          delay: 0
+          units: 'B'
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status[''applications-partition-details''][''used-bytes'']'
+              error_handler: DISCARD_VALUE
+        - uuid: 0ca76ca67db144d6a3012e73917459c1
+          name: 'Tattile API: Storage [applications] used %'
+          type: CALCULATED
+          params: '100*last(//tattile.api.storage.applications.used)/(last(//tattile.api.storage.applications.capacity)+1)'
+          key: tattile.api.storage.applications.pused
+          delay: 1m
+          value_type: FLOAT
+          units: '%'
+          triggers:
+            - uuid: 28e58ce5e2d644e3a465ad6b242003f3
+              expression: min(/Tattile ANPR Camera/tattile.api.storage.applications.pused,5m)>{$TATTILE.STORAGE.HIGH} and last(/Tattile ANPR Camera/tattile.api.storage.applications.capacity)>0
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: max(/Tattile ANPR Camera/tattile.api.storage.applications.pused,5m)<{$TATTILE.STORAGE.HIGH}-5
+              name: 'Tattile: storage [applications] usage is too HIGH'
+              priority: WARNING
+        - uuid: 12ea7dc5043c4a7aad8b1cb5323bfc0b
+          name: 'Tattile API: Storage [applications] state'
+          type: DEPENDENT
+          key: tattile.api.storage.applications.state
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status[''applications-partition-details''][''state'']'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1h'
+        - uuid: f544670c34db446aac29d59992f53279
+          name: 'Tattile API: Storage [events] capacity'
+          type: DEPENDENT
+          key: tattile.api.storage.events.capacity
+          delay: 0
+          units: 'B'
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status[''events-partition-details''][''capacity-bytes'']'
+              error_handler: DISCARD_VALUE
+        - uuid: 727b658a8ff9402ea9aee6e6f87200bf
+          name: 'Tattile API: Storage [events] used'
+          type: DEPENDENT
+          key: tattile.api.storage.events.used
+          delay: 0
+          units: 'B'
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status[''events-partition-details''][''used-bytes'']'
+              error_handler: DISCARD_VALUE
+        - uuid: ef4bc566d4174d84a97aced7d7feca14
+          name: 'Tattile API: Storage [events] used %'
+          type: CALCULATED
+          params: '100*last(//tattile.api.storage.events.used)/(last(//tattile.api.storage.events.capacity)+1)'
+          key: tattile.api.storage.events.pused
+          delay: 1m
+          value_type: FLOAT
+          units: '%'
+          triggers:
+            - uuid: fc58294f95ee4a24a36b3c3184733399
+              expression: min(/Tattile ANPR Camera/tattile.api.storage.events.pused,5m)>{$TATTILE.STORAGE.HIGH} and last(/Tattile ANPR Camera/tattile.api.storage.events.capacity)>0
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: max(/Tattile ANPR Camera/tattile.api.storage.events.pused,5m)<{$TATTILE.STORAGE.HIGH}-5
+              name: 'Tattile: storage [events] usage is too HIGH'
+              priority: WARNING
+        - uuid: cea8080afaec4293aa327e33ba862560
+          name: 'Tattile API: Storage [events] state'
+          type: DEPENDENT
+          key: tattile.api.storage.events.state
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status[''events-partition-details''][''state'']'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1h'
+        - uuid: 63661e48354c43d9a8b0f80f4ba80444
+          name: 'Tattile API: Storage [nvr] capacity'
+          type: DEPENDENT
+          key: tattile.api.storage.nvr.capacity
+          delay: 0
+          units: 'B'
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status[''nvr-partition-details''][''capacity-bytes'']'
+              error_handler: DISCARD_VALUE
+        - uuid: ccb0ff1b9d3642c7a52037ec872dc93d
+          name: 'Tattile API: Storage [nvr] used'
+          type: DEPENDENT
+          key: tattile.api.storage.nvr.used
+          delay: 0
+          units: 'B'
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status[''nvr-partition-details''][''used-bytes'']'
+              error_handler: DISCARD_VALUE
+        - uuid: 78961b63c416436da03aec217ad160fd
+          name: 'Tattile API: Storage [nvr] used %'
+          type: CALCULATED
+          params: '100*last(//tattile.api.storage.nvr.used)/(last(//tattile.api.storage.nvr.capacity)+1)'
+          key: tattile.api.storage.nvr.pused
+          delay: 1m
+          value_type: FLOAT
+          units: '%'
+          triggers:
+            - uuid: 0e65e6633dc7401aa443462d33b32005
+              expression: min(/Tattile ANPR Camera/tattile.api.storage.nvr.pused,5m)>{$TATTILE.STORAGE.HIGH} and last(/Tattile ANPR Camera/tattile.api.storage.nvr.capacity)>0
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: max(/Tattile ANPR Camera/tattile.api.storage.nvr.pused,5m)<{$TATTILE.STORAGE.HIGH}-5
+              name: 'Tattile: storage [nvr] usage is too HIGH'
+              priority: WARNING
+        - uuid: 713799bb87ad4cd7a43b0a297d9bea29
+          name: 'Tattile API: Storage [nvr] state'
+          type: DEPENDENT
+          key: tattile.api.storage.nvr.state
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status[''nvr-partition-details''][''state'']'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1h'
+        - uuid: 51fdffc903844538a22009782128a4d9
+          name: 'Tattile API: Storage [history] capacity'
+          type: DEPENDENT
+          key: tattile.api.storage.history.capacity
+          delay: 0
+          units: 'B'
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status[''history-partition-details''][''capacity-bytes'']'
+              error_handler: DISCARD_VALUE
+        - uuid: 6056990381714b3ba1f9e5d582092669
+          name: 'Tattile API: Storage [history] used'
+          type: DEPENDENT
+          key: tattile.api.storage.history.used
+          delay: 0
+          units: 'B'
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status[''history-partition-details''][''used-bytes'']'
+              error_handler: DISCARD_VALUE
+        - uuid: 3ae49afb8c934315a793ac651b852cb6
+          name: 'Tattile API: Storage [history] used %'
+          type: CALCULATED
+          params: '100*last(//tattile.api.storage.history.used)/(last(//tattile.api.storage.history.capacity)+1)'
+          key: tattile.api.storage.history.pused
+          delay: 1m
+          value_type: FLOAT
+          units: '%'
+          triggers:
+            - uuid: 0accff7474a54e7ead90050e91a5a339
+              expression: min(/Tattile ANPR Camera/tattile.api.storage.history.pused,5m)>{$TATTILE.STORAGE.HIGH} and last(/Tattile ANPR Camera/tattile.api.storage.history.capacity)>0
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: max(/Tattile ANPR Camera/tattile.api.storage.history.pused,5m)<{$TATTILE.STORAGE.HIGH}-5
+              name: 'Tattile: storage [history] usage is too HIGH'
+              priority: WARNING
+        - uuid: de2764b973874c85a05355dbe6aefc7c
+          name: 'Tattile API: Storage [history] state'
+          type: DEPENDENT
+          key: tattile.api.storage.history.state
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status[''history-partition-details''][''state'']'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1h'
+        - uuid: 662b28878d0e4f7ea7bfb105bc34871d
+          name: 'Tattile API: Total device lifetime'
+          type: DEPENDENT
+          key: tattile.api.lifetime
+          delay: 0
+          units: 'uptime'
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status.lifetime'
+              error_handler: DISCARD_VALUE
+        - uuid: 3c72e4f7be364650a1f6c269c29758cd
+          name: 'Tattile API: Device current timestamp'
+          type: DEPENDENT
+          key: tattile.api.timestamp
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status.timestamp'
+              error_handler: DISCARD_VALUE
+        - uuid: bce67d9b0d764949a0437922ae215f85
+          name: 'Tattile API: Status last_update_timestamp'
+          type: DEPENDENT
+          key: tattile.api.last_update
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status.last_update_timestamp'
+              error_handler: DISCARD_VALUE
+        - uuid: 3c1b4c303b2b4c45add28c8a0e504d07
+          name: 'Tattile API: NTP1 source'
+          type: DEPENDENT
+          key: tattile.api.ntp1.source
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status[''time-sync-details-1''].source'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1h'
+        - uuid: 078b3b35891543eaa942cd735daa1b33
+          name: 'Tattile API: NTP1 state'
+          type: DEPENDENT
+          key: tattile.api.ntp1.state
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status[''time-sync-details-1''].state'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1h'
+          triggers:
+            - uuid: e42308e3bce44090ae5e9ee7c03ac52b
+              expression: last(/Tattile ANPR Camera/tattile.api.ntp1.state)<>"synchronized" and last(/Tattile ANPR Camera/tattile.api.ntp1.state)<>"not_configured"
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: last(/Tattile ANPR Camera/tattile.api.ntp1.state)="synchronized"
+              name: 'Tattile: NTP1 is not synchronized'
+              priority: WARNING
+        - uuid: 95973621664d41acae25eef5f02d16cc
+          name: 'Tattile API: NTP1 adjustment (ns)'
+          type: DEPENDENT
+          key: tattile.api.ntp1.adj_ns
+          delay: 0
+          units: 'ns'
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status[''time-sync-details-1''].offsets[''adj-ns'']'
+              error_handler: DISCARD_VALUE
+        - uuid: 7484faebe5f14ec5a8dfcc666f017df3
+          name: 'Tattile API: NTP1 measurement offset (ns)'
+          type: DEPENDENT
+          key: tattile.api.ntp1.meas_ns
+          delay: 0
+          units: 'ns'
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status[''time-sync-details-1''].offsets[''meas-ns'']'
+              error_handler: DISCARD_VALUE
+        - uuid: 435f1644f7d14afda927657259ea7ea3
+          name: 'Tattile API: NTP1 margin of error (ns)'
+          type: DEPENDENT
+          key: tattile.api.ntp1.margin_ns
+          delay: 0
+          units: 'ns'
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status[''time-sync-details-1''].offsets[''margin-of-error-ns'']'
+              error_handler: DISCARD_VALUE
+        - uuid: bf2265297e56435aa8fe79cbd7b2bc68
+          name: 'Tattile API: NTP2 source'
+          type: DEPENDENT
+          key: tattile.api.ntp2.source
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status[''time-sync-details-2''].source'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1h'
+        - uuid: 3c4714508a054754ae087696629884d0
+          name: 'Tattile API: NTP2 state'
+          type: DEPENDENT
+          key: tattile.api.ntp2.state
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status[''time-sync-details-2''].state'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1h'
+        - uuid: d9d77b1b15bd4c3ba7a7f459b9886406
+          name: 'Tattile API: NTP2 adjustment (ns)'
+          type: DEPENDENT
+          key: tattile.api.ntp2.adj_ns
+          delay: 0
+          units: 'ns'
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status[''time-sync-details-2''].offsets[''adj-ns'']'
+              error_handler: DISCARD_VALUE
+        - uuid: 0a82773225674655afc8c5e08debe315
+          name: 'Tattile API: NTP2 measurement offset (ns)'
+          type: DEPENDENT
+          key: tattile.api.ntp2.meas_ns
+          delay: 0
+          units: 'ns'
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status[''time-sync-details-2''].offsets[''meas-ns'']'
+              error_handler: DISCARD_VALUE
+        - uuid: d88e44cd04bf4e2fa36188051ce2e5c1
+          name: 'Tattile API: NTP2 margin of error (ns)'
+          type: DEPENDENT
+          key: tattile.api.ntp2.margin_ns
+          delay: 0
+          units: 'ns'
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status[''time-sync-details-2''].offsets[''margin-of-error-ns'']'
+              error_handler: DISCARD_VALUE
+        - uuid: 41f8ad15f80048a6aec168e0e416a19c
+          name: 'Tattile API: GPS state'
+          type: DEPENDENT
+          key: tattile.api.gps.state
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.status[''gps-details''].state'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1h'
+        - uuid: c958a6a8432d414baf3b1325a7dcf4aa
+          name: 'Tattile API: Device MAC address'
+          type: DEPENDENT
+          key: tattile.api.device.mac
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.device[''mac-address'']'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1d'
+        - uuid: a8efe3523ead4ab2acbf98de35f654cf
+          name: 'Tattile API: Device firmware version'
+          type: DEPENDENT
+          key: tattile.api.device.firmware
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.device[''firmware-version'']'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1d'
+          triggers:
+            - uuid: d5fd16ac66ea4e63a18da2a2cab716d7
+              expression: last(/Tattile ANPR Camera/tattile.api.device.firmware,#1)<>last(/Tattile ANPR Camera/tattile.api.device.firmware,#2)
+              name: 'Tattile: firmware version has changed'
+              priority: INFO
+        - uuid: 91a2f10399124906aa468235c69aaa98
+          name: 'Tattile API: Device description'
+          type: DEPENDENT
+          key: tattile.api.device.description
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.device[''device-description'']'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1d'
+        - uuid: 9a8893cba10c4814a97cbfaa0db24a38
+          name: 'Tattile API: Device family'
+          type: DEPENDENT
+          key: tattile.api.device.family
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.device[''device-family'']'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1d'
+        - uuid: 0eebe38a55594b32afed4b39dbde84f4
+          name: 'Tattile API: Device part number'
+          type: DEPENDENT
+          key: tattile.api.device.partnumber
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.device[''part-number'']'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1d'
+        - uuid: 37b689fb6baf401fa9d4e8d0b886a644
+          name: 'Tattile API: Device serial'
+          type: DEPENDENT
+          key: tattile.api.device.serial
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.device[''serial-number'']'
+              error_handler: DISCARD_VALUE
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - '1d'
+        - uuid: 6cb77f3c152e45a1a68b8171bc286e54
+          name: 'Tattile API: Digital input 0'
+          type: DEPENDENT
+          key: tattile.api.di[0]
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.di[0]'
+              error_handler: DISCARD_VALUE
+          triggers:
+            - uuid: c927653002214fe3a650d531f370e567
+              expression: last(/Tattile ANPR Camera/tattile.api.di[0])="high"
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: last(/Tattile ANPR Camera/tattile.api.di[0])="low"
+              name: 'Tattile: digital input 0 is HIGH'
+              priority: INFO
+        - uuid: a0090a44c48f4ca3a0fa6ddba9552e4d
+          name: 'Tattile API: Digital input 1'
+          type: DEPENDENT
+          key: tattile.api.di[1]
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.di[1]'
+              error_handler: DISCARD_VALUE
+          triggers:
+            - uuid: f6b43e893b304644add4847ee01e67dc
+              expression: last(/Tattile ANPR Camera/tattile.api.di[1])="high"
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: last(/Tattile ANPR Camera/tattile.api.di[1])="low"
+              name: 'Tattile: digital input 1 is HIGH'
+              priority: INFO
+        - uuid: 35ff0140b678436aa76a5c95fd08d281
+          name: 'Tattile API: Relay output 0'
+          type: DEPENDENT
+          key: tattile.api.relay[0]
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.relay[0]'
+              error_handler: DISCARD_VALUE
+        - uuid: 38f0856319ac4ff3a41e7251fdecd679
+          name: 'Tattile API: Relay output 1'
+          type: DEPENDENT
+          key: tattile.api.relay[1]
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.api.raw
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.relay[1]'
+              error_handler: DISCARD_VALUE
+        - uuid: 7e7105075a99453aae2e0ea74135e8d6
+          name: 'Tattile LOG: stats collector (raw JSON)'
+          type: SCRIPT
+          params: |
+            try {
+                var p = JSON.parse(value);
+                var base = (p.scheme || "http") + "://" + p.host;
+                var req = new HttpRequest();
+                req.setHttpAuth(HTTPAUTH_BASIC, p.user, p.pass);
+                var token = req.get(base + "/api/v1/security/login");
+                if (req.getStatus() !== 200) throw "login failed: HTTP " + req.getStatus();
+                token = String(token).replace(/[\r\n\s]+$/g, "");
+                req.setHttpAuth(HTTPAUTH_NONE);
+                req.clearHeader();
+                req.addHeader("x-user-token: " + token);
+                var raw = req.get(base + "/api/v1/log");
+                if (req.getStatus() !== 200) throw "log fetch failed: HTTP " + req.getStatus();
+                raw = String(raw);
+                var re = /(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2}),\d+ Transit\[T\], id '([^']+)', text '([^']*)', country '([^']*)'/g;
+                var stamps = [];
+                var last_text = "", last_country = "", last_iso = "", last_date = "";
+                var m;
+                while ((m = re.exec(raw)) !== null) {
+                    var iso = m[1] + "-" + m[2] + "-" + m[3] + "T" + m[4] + ":" + m[5] + ":" + m[6];
+                    var t = Date.parse(iso);
+                    stamps.push(t);
+                    if (t > 0 && (last_iso === "" || iso > last_iso)) {
+                        last_iso = iso;
+                        last_date = m[1] + "-" + m[2] + "-" + m[3];
+                        last_text = m[8];
+                        last_country = m[9];
+                    }
+                }
+                var total = stamps.length;
+                var maxTs = 0;
+                for (var i = 0; i < stamps.length; i++) if (stamps[i] > maxTs) maxTs = stamps[i];
+                var hour_n = 0, fivemin_n = 0, today_n = 0;
+                var hour_ms = 3600000, fivemin_ms = 300000;
+                for (var i = 0; i < stamps.length; i++) {
+                    if (maxTs - stamps[i] <= hour_ms) hour_n++;
+                    if (maxTs - stamps[i] <= fivemin_ms) fivemin_n++;
+                }
+                var todayCount = 0;
+                if (last_date !== "") {
+                    var dre = new RegExp("^" + last_date.replace(/-/g, "\\-") + " .*Transit\\[T\\]", "gm");
+                    var ms = raw.match(dre);
+                    todayCount = ms ? ms.length : 0;
+                }
+                var fail_today = 0;
+                if (last_date !== "") {
+                    var fre = new RegExp("^" + last_date.replace(/-/g, "\\-") + " .*Global Status: fail", "gm");
+                    var fs = raw.match(fre);
+                    fail_today = fs ? fs.length : 0;
+                }
+                var since_last_sec = -1;
+                if (maxTs > 0) since_last_sec = Math.round((Date.now() - maxTs) / 1000);
+                return JSON.stringify({
+                    transits_total_in_log: total,
+                    transits_today: todayCount,
+                    transits_last_hour: hour_n,
+                    transits_last_5m: fivemin_n,
+                    last_transit_ts: last_iso.replace("T", " "),
+                    last_transit_plate: last_text,
+                    last_transit_country: last_country,
+                    seconds_since_last_transit: since_last_sec,
+                    global_fail_events_today: fail_today,
+                    log_size_bytes: raw.length
+                });
+            } catch (e) {
+                throw "tattile log stats error: " + e;
+            }
+          timeout: '60s'
+          key: tattile.log.stats
+          delay: 5m
+          value_type: TEXT
+          parameters:
+            - name: host
+              value: '{HOST.CONN}'
+            - name: scheme
+              value: '{$TATTILE.WEB.SCHEME}'
+            - name: user
+              value: '{$TATTILE.WEB.USER}'
+            - name: pass
+              value: '{$TATTILE.WEB.PASS}'
+          triggers:
+            - uuid: 3cf18e28c465435da6ad34bde35255aa
+              expression: nodata(/Tattile ANPR Camera/tattile.log.stats,30m)=1
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: nodata(/Tattile ANPR Camera/tattile.log.stats,30m)=0
+              name: 'Tattile: log statistics collector is failing for 30m'
+              priority: WARNING
+        - uuid: 3a27d2fb4f7e4de9a9bef1b1fa4f29ad
+          name: 'Tattile LOG: Transits in last hour'
+          type: DEPENDENT
+          key: tattile.log.transits.last_hour
+          delay: 0
+          value_type: UNSIGNED
+          units: 'plates'
+          master_item:
+            key: tattile.log.stats
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.transits_last_hour'
+              error_handler: DISCARD_VALUE
+        - uuid: 0854ddb468c24d04ad78baa6eff9cf5e
+          name: 'Tattile LOG: Transits in last 5 minutes'
+          type: DEPENDENT
+          key: tattile.log.transits.last_5m
+          delay: 0
+          value_type: UNSIGNED
+          units: 'plates'
+          master_item:
+            key: tattile.log.stats
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.transits_last_5m'
+              error_handler: DISCARD_VALUE
+        - uuid: 1c315a37e3924bc3a425d4bd13d5f4d1
+          name: 'Tattile LOG: Transits today'
+          type: DEPENDENT
+          key: tattile.log.transits.today
+          delay: 0
+          value_type: UNSIGNED
+          units: 'plates'
+          master_item:
+            key: tattile.log.stats
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.transits_today'
+              error_handler: DISCARD_VALUE
+        - uuid: 2089c3401971442ca1240ec3638a4d97
+          name: 'Tattile LOG: Transits total in log archive'
+          type: DEPENDENT
+          key: tattile.log.transits.total
+          delay: 0
+          value_type: UNSIGNED
+          units: 'plates'
+          master_item:
+            key: tattile.log.stats
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.transits_total_in_log'
+              error_handler: DISCARD_VALUE
+        - uuid: 268836b9cda744b0a0ffa1740ffa0c71
+          name: 'Tattile LOG: Seconds since last transit'
+          type: DEPENDENT
+          key: tattile.log.transits.since_last
+          delay: 0
+          value_type: UNSIGNED
+          units: 's'
+          master_item:
+            key: tattile.log.stats
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.seconds_since_last_transit'
+              error_handler: DISCARD_VALUE
+          triggers:
+            - uuid: f528db0fdb174d53ae67937016f7b70e
+              expression: last(/Tattile ANPR Camera/tattile.log.transits.since_last)>3600 and last(/Tattile ANPR Camera/tattile.log.transits.since_last)<86400
+              name: 'Tattile: no plate detected for over 1 hour'
+              priority: WARNING
+        - uuid: 5f02ebe839aa42d5a57bc7397c28d9ea
+          name: 'Tattile LOG: Last transit timestamp'
+          type: DEPENDENT
+          key: tattile.log.transits.last_ts
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.log.stats
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.last_transit_ts'
+              error_handler: DISCARD_VALUE
+        - uuid: 1f4fc602a590477daebbfb4fd1570b89
+          name: 'Tattile LOG: Last detected plate'
+          type: DEPENDENT
+          key: tattile.log.transits.last_plate
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.log.stats
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.last_transit_plate'
+              error_handler: DISCARD_VALUE
+        - uuid: 1c440811f584457aa3a336f29a543741
+          name: 'Tattile LOG: Last detected plate country'
+          type: DEPENDENT
+          key: tattile.log.transits.last_country
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.log.stats
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.last_transit_country'
+              error_handler: DISCARD_VALUE
+        - uuid: e6b706b78bbb4cb1a6282e3c2127fd86
+          name: 'Tattile LOG: Global-fail events today'
+          type: DEPENDENT
+          key: tattile.log.fails.today
+          delay: 0
+          value_type: UNSIGNED
+          units: 'events'
+          master_item:
+            key: tattile.log.stats
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.global_fail_events_today'
+              error_handler: DISCARD_VALUE
+        - uuid: 53bd1b9c091648e6aa73bb029d722ead
+          name: 'Tattile CFG: misc collector (raw JSON)'
+          type: SCRIPT
+          params: |
+            try {
+                var p = JSON.parse(value);
+                var base = (p.scheme || "http") + "://" + p.host;
+                var req = new HttpRequest();
+                req.setHttpAuth(HTTPAUTH_BASIC, p.user, p.pass);
+                var token = req.get(base + "/api/v1/security/login");
+                if (req.getStatus() !== 200) throw "login failed: HTTP " + req.getStatus();
+                token = String(token).replace(/[\r\n\s]+$/g, "");
+                req.setHttpAuth(HTTPAUTH_NONE);
+                req.clearHeader();
+                req.addHeader("x-user-token: " + token);
+                var body = req.get(base + "/api/v1/config/backup");
+                if (req.getStatus() !== 200) throw "backup fetch failed: HTTP " + req.getStatus();
+                body = String(body);
+                var h = 2166136261;
+                for (var i = 0; i < body.length; i++) {
+                    h ^= body.charCodeAt(i);
+                    h = (h + ((h << 1) + (h << 4) + (h << 7) + (h << 8) + (h << 24))) >>> 0;
+                }
+                var lic = "";
+                var rl = req.get(base + "/api/v1/system/licenses");
+                if (req.getStatus() === 200) lic = String(rl);
+                var dlk = req.get(base + "/api/v1/application/datalookup");
+                var dlk_body = (req.getStatus() === 200) ? String(dlk) : "[]";
+                var dlk_count = 0;
+                try { var dlkj = JSON.parse(dlk_body); dlk_count = dlkj.length || 0; } catch (e) {}
+                var sess = req.get(base + "/api/v1/security/session/refresh");
+                var sess_ttl = -1;
+                if (req.getStatus() === 200) sess_ttl = parseInt(String(sess).replace(/[^0-9]/g, ""), 10) || -1;
+                return JSON.stringify({
+                    config_size: body.length,
+                    config_hash: h,
+                    license_info: lic.substring(0, 500),
+                    datalookup_count: dlk_count,
+                    session_ttl: sess_ttl
+                });
+            } catch (e) {
+                throw "tattile cfg stats error: " + e;
+            }
+          timeout: '60s'
+          key: tattile.cfg.stats
+          delay: 1h
+          value_type: TEXT
+          parameters:
+            - name: host
+              value: '{HOST.CONN}'
+            - name: scheme
+              value: '{$TATTILE.WEB.SCHEME}'
+            - name: user
+              value: '{$TATTILE.WEB.USER}'
+            - name: pass
+              value: '{$TATTILE.WEB.PASS}'
+        - uuid: a26f934fdaa849efa0af00ee458967bb
+          name: 'Tattile CFG: config backup size'
+          type: DEPENDENT
+          key: tattile.cfg.size
+          delay: 0
+          value_type: UNSIGNED
+          units: 'B'
+          master_item:
+            key: tattile.cfg.stats
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.config_size'
+              error_handler: DISCARD_VALUE
+        - uuid: 2f4465c836aa421aa06522c16820a00f
+          name: 'Tattile CFG: config backup hash (FNV-1a)'
+          type: DEPENDENT
+          key: tattile.cfg.hash
+          delay: 0
+          value_type: UNSIGNED
+          master_item:
+            key: tattile.cfg.stats
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.config_hash'
+              error_handler: DISCARD_VALUE
+          triggers:
+            - uuid: b0f0000241a646faab164d8e24b49595
+              expression: last(/Tattile ANPR Camera/tattile.cfg.hash,#1)<>last(/Tattile ANPR Camera/tattile.cfg.hash,#2)
+              name: 'Tattile: configuration backup hash changed (config drift)'
+              priority: INFO
+        - uuid: 3c0d01d8dd0e4ce0aaddaada54506ef6
+          name: 'Tattile CFG: license info'
+          type: DEPENDENT
+          key: tattile.cfg.license
+          delay: 0
+          value_type: CHAR
+          master_item:
+            key: tattile.cfg.stats
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.license_info'
+              error_handler: DISCARD_VALUE
+          triggers:
+            - uuid: a2229092a4904d11af92cfbdc45a4359
+              expression: last(/Tattile ANPR Camera/tattile.cfg.license,#1)<>last(/Tattile ANPR Camera/tattile.cfg.license,#2)
+              name: 'Tattile: license info has changed'
+              priority: INFO
+        - uuid: c9562a3715344c84a0a31a2f1164cfc5
+          name: 'Tattile CFG: datalookup entries count'
+          type: DEPENDENT
+          key: tattile.cfg.datalookup.count
+          delay: 0
+          value_type: UNSIGNED
+          units: 'entries'
+          master_item:
+            key: tattile.cfg.stats
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.datalookup_count'
+              error_handler: DISCARD_VALUE
+        - uuid: b44eb522692b4cdeadfc9e0c247b7498
+          name: 'Tattile CFG: session TTL after refresh'
+          type: DEPENDENT
+          key: tattile.cfg.session.ttl
+          delay: 0
+          value_type: UNSIGNED
+          units: 's'
+          master_item:
+            key: tattile.cfg.stats
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - '$.session_ttl'
+              error_handler: DISCARD_VALUE
