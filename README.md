@@ -18,15 +18,8 @@ Comprehensive Zabbix 7.4 template for **Tattile ANPR / LPR cameras**
 
 ---
 
-## Files
 
-| File                              | Purpose                                    |
-|-----------------------------------|--------------------------------------------|
-| `zabbix_template_tattile.yaml`    | The importable template                    |
-| `build_tattile_template.py`       | Python generator that produces the YAML    |
-| `validate_tattile_paths.py`       | Validates every JSONPath against live data |
 
----
 
 ## Import
 
@@ -73,33 +66,7 @@ the firing threshold).
 
 ---
 
-## Rebuild from source
 
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install pysnmp requests jsonpath-ng PyYAML
-
-python build_tattile_template.py
-```
-
-`zabbix_template_tattile.yaml` is regenerated deterministically — UUIDs
-are derived from a namespace + key path so re-imports update existing
-items rather than creating duplicates.
-
-## Live validation
-
-After editing item definitions or REST endpoints, you can verify every
-JSONPath actually resolves on a real device:
-
-```powershell
-# Edit host / credentials at the top of the file first
-python validate_tattile_paths.py
-```
-
-Expected output: `TOTAL paths=… ok=… empty=0 err=0`.
-
----
 
 ## Compatibility
 
