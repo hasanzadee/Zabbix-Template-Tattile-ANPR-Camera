@@ -81,6 +81,13 @@ zabbix_export:
         * Detailed ANPR statistics (per-plate transit counters) require
           POSTing to /api/v1/history/transits with criteria; that is
           beyond the scope of this template.
+
+        Changelog:
+        * 2026-05-15: removed DISCARD_UNCHANGED_HEARTBEAT preprocessing
+          from `tattile.snmp.alive`. The dedup step suppressed identical
+          sysName values for up to 10m, causing the nodata(5m) watchdog
+          to fire false 'SNMP unreachable' alerts in a loop while SNMP
+          was actually healthy. The watchdog item now writes every poll.
       groups:
         - name: Templates/ANPR
       macros:
@@ -431,10 +438,6 @@ zabbix_export:
           key: tattile.snmp.alive
           delay: 30s
           value_type: CHAR
-          preprocessing:
-            - type: DISCARD_UNCHANGED_HEARTBEAT
-              parameters:
-                - '10m'
           triggers:
             - uuid: b830f48ce114482ca6317c351f680c8b
               expression: nodata(/Tattile ANPR Camera/tattile.snmp.alive,5m)=1
